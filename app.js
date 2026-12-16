@@ -4,7 +4,7 @@
 (function () {
 
 /* ---------- constants ---------- */
-const APP_VER = '3.0.0';
+const APP_VER = '3.1.0';
 const PAL = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef'];
 const OTHER_C = '#8a7568';
 const METHODS = ['M-Pesa', 'Cash', 'Bank', 'Card', 'Other'];
@@ -16,7 +16,7 @@ const DEFAULT_CATS = [
   ['education','🎓','Education','expense',5],['family','🤝','Family Support','expense',0],
   ['giving','⛪','Church & Giving','expense',1],['clothing','👕','Clothing','expense',2],
   ['fun','🎉','Entertainment','expense',3],['savings','🏦','Savings & Investments','expense',4],
-  ['debt','💳','Loans & Debt','expense',5],['household','🧹','Household Help','expense',2],['car','🚗','Car & Vehicle','expense',6],['other','📦','Other','expense',6],
+  ['debt','💳','Loans & Debt','expense',5],['household','🧹','Household Help','expense',2],['car','🚗','Car & Vehicle','expense',6],['credit','📒','Month-end Credit','expense',1],['other','📦','Other','expense',6],
   ['salary','💼','Salary','income',0],['business','🧾','Business Income','income',1],
   ['gift','🎁','Gifts','income',2],['otherinc','➕','Other Income','income',3]
 ];
@@ -24,7 +24,7 @@ const DEFAULT_CATS = [
 /* ---------- state ---------- */
 const S = {
   tx: [], cats: [], budgets: {}, bills: [], lines: [], proofs: [], collapsed: {}, seed: null, settings: { currency: 'KES' },
-  month: '', tab: 'home', q: '', ftype: 'all', fcat: '', draft: null, lastMethod: 'M-Pesa', persistMode: 'idb'
+  month: '', tab: 'home', iview: 'month', q: '', ftype: 'all', fcat: '', draft: null, lastMethod: 'M-Pesa', persistMode: 'idb'
 };
 let db = null;
 
@@ -104,7 +104,7 @@ async function pReplaceAll() {
   await idbRun('lines', s => S.lines.forEach(v => s.put(v)));
   await idbRun('proofs', s => S.proofs.forEach(v => s.put(v)));
 }
-function defaultBills() { return [['House Rent', 'rent'], ['Electricity', 'utilities'], ['Internet', 'utilities'], ['Shopping', 'food'], ['Fuel', 'transport'], ['Airtime', 'airtime'], ['School Fees', 'education'], ['Savings', 'savings']].map((a, i) => ({ id: 'b_std' + i, name: a[0], catId: a[1], planned: 0, method: '', order: i })); }
+function defaultBills() { return [['House Rent', 'rent'], ['Electricity', 'utilities'], ['Internet', 'utilities'], ['Shopping', 'food'], ['Airtime', 'airtime'], ['Education Policy', 'education'], ['School Fees', 'education'], ['School Transport', 'education'], ['School Club', 'education'], ['Fuel', 'car'], ['Insurance', 'car'], ['Vehicle Repairs', 'car'], ['Savings', 'savings']].map((a, i) => ({ id: 'b_std' + i, name: a[0], catId: a[1], planned: 0, method: '', order: i })); }
 function defaultCats() { return DEFAULT_CATS.map(a => ({ id: a[0], icon: a[1], name: a[2], type: a[3], color: a[4] })); }
 async function loadAll() {
   try { db = await openDB(); } catch (e) { db = null; S.persistMode = 'ls'; }
@@ -243,12 +243,12 @@ function viewBudgets() {
 function niceMax(v) { if (v <= 0) return 100; const p = Math.pow(10, Math.floor(Math.log10(v))), f = v / p; const n = f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10; return n * p; }
 function barPath(x, y, w, h, r) { if (h <= 0) return ''; r = Math.min(r, w / 2, h); return 'M' + x + ',' + (y + h) + ' V' + (y + r) + ' Q' + x + ',' + y + ' ' + (x + r) + ',' + y + ' H' + (x + w - r) + ' Q' + (x + w) + ',' + y + ' ' + (x + w) + ',' + (y + r) + ' V' + (y + h) + ' Z'; }
 function trendMonths() { const a = []; for (let i = 5; i >= 0; i--) a.push(shiftMonth(S.month, -i)); return a; }
-function trendChart() {
-  const ms = trendMonths(), data = ms.map(m => { const s = stats(m); return { m, inc: s.inc, exp: s.exp }; });
+function trendChart(months, label) {
+  const ms = months || trendMonths(), data = ms.map(m => { const s = stats(m); return { m, inc: s.inc, exp: s.exp }; });
   const W = 340, H = 170, pl = 34, pb = 20, pt = 8, ph = H - pb - pt, mx = niceMax(Math.max(100, ...data.map(d => Math.max(d.inc, d.exp))));
   let g = '';
   for (let i = 0; i <= 4; i++) { const y = pt + ph - ph * i / 4; g += '<line class="grid" x1="' + pl + '" x2="' + W + '" y1="' + y + '" y2="' + y + '"/><text x="' + (pl - 4) + '" y="' + (y + 3) + '" text-anchor="end">' + compact(mx * i / 4) + '</text>'; }
-  const gw = (W - pl) / 6, bw = Math.min(16, gw / 2 - 3);
+  const gw = (W - pl) / ms.length, bw = Math.min(16, gw / 2 - 3);
   data.forEach((d, i) => {
     const cx = pl + gw * i + gw / 2, hi = d.inc / mx * ph, he = d.exp / mx * ph;
     g += '<path d="' + barPath(cx - bw - 1, pt + ph - hi, bw, hi, 4) + '" fill="var(--s1)"/><path d="' + barPath(cx + 1, pt + ph - he, bw, he, 4) + '" fill="var(--s2)"/>';
@@ -256,7 +256,7 @@ function trendChart() {
     g += '<rect class="tgt" data-action="trend" data-m="' + d.m + '" x="' + (pl + gw * i) + '" y="0" width="' + gw + '" height="' + H + '"><title>' + monthLabel(d.m) + ': income ' + esc(money(d.inc)) + ', spent ' + esc(money(d.exp)) + '</title></rect>';
   });
   g += '<line class="grid" x1="' + pl + '" x2="' + W + '" y1="' + (pt + ph) + '" y2="' + (pt + ph) + '" style="stroke:var(--line2)"/>';
-  return { svg: '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Income and spending, last six months">' + g + '</svg>', data };
+  return { svg: '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Income and spending, ' + (label || 'last six months') + '">' + g + '</svg>', data };
 }
 function dailyChart(st) {
   const n = daysIn(S.month), W = 340, H = 120, pl = 34, pb = 18, pt = 14, ph = H - pb - pt, vals = []; let max = 0, maxD = 0;
@@ -273,13 +273,35 @@ function dailyChart(st) {
   if (max > 0) g += '<text x="' + (pl + gw * (maxD - 1) + gw / 2) + '" y="' + (pt + ph - max / mx * ph - 4) + '" text-anchor="' + (maxD > n - 4 ? 'end' : 'middle') + '" style="fill:var(--text);font-weight:700">' + compact(max) + '</text>';
   return '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Daily spending">' + g + '</svg>';
 }
+const yearOf = m => m.slice(0, 4);
+function yearStats(y) {
+  const o = { inc: 0, exp: 0, byCat: {}, n: 0, months: new Set() };
+  S.tx.forEach(t => { if (!t.date.startsWith(y)) return; o.n++; o.months.add(t.date.slice(5, 7)); if (t.type === 'income') o.inc += t.amount; else { o.exp += t.amount; o.byCat[t.catId] = (o.byCat[t.catId] || 0) + t.amount; } });
+  return o;
+}
+function insightsSwitch() { return '<div class="seg2"><button data-action="iview" data-v="month" class="' + (S.iview !== 'year' ? 'on' : '') + '">Month</button><button data-action="iview" data-v="year" class="' + (S.iview === 'year' ? 'on' : '') + '">Year</button></div>'; }
+function viewInsightsYear() {
+  const y = yearOf(S.month), ys = yearStats(y), nm = ys.months.size, rate = ys.inc > 0 ? (ys.inc - ys.exp) / ys.inc * 100 : null;
+  const ms = []; for (let i = 1; i <= 12; i++) ms.push(y + '-' + pad2(i));
+  const tr = trendChart(ms, 'each month of ' + y);
+  let h = insightsSwitch() + '<div class="metrics"><div class="metric"><small>Spent in ' + y + '</small><b class="num">' + money(ys.exp) + '</b></div><div class="metric"><small>Income in ' + y + '</small><b class="num">' + money(ys.inc) + '</b></div><div class="metric"><small>Avg per month</small><b class="num">' + money(Math.round(nm ? ys.exp / nm : 0)) + '</b></div><div class="metric"><small>Saved of income</small><b class="num">' + (rate === null ? '–' : rate.toFixed(0) + '%') + '</b></div></div>';
+  h += '<section class="card chart"><h3>Each month of ' + y + '</h3><div class="legendrow"><span><i class="sw" style="background:var(--s1)"></i>Income</span><span><i class="sw" style="background:var(--s2)"></i>Spent</span></div>' + tr.svg + '<div class="readout num" id="trendRead">Tap a month to see its figures.</div>' +
+    '<details><summary>View as table</summary><table><tr><th>Month</th><th>Income</th><th>Spent</th><th>Net</th></tr>' + tr.data.map(d => '<tr><td>' + monthShort(d.m) + '</td><td class="num">' + fmt(d.inc) + '</td><td class="num">' + fmt(d.exp) + '</td><td class="num">' + fmt(d.inc - d.exp) + '</td></tr>').join('') + '</table></details></section>';
+  const rows = Object.keys(ys.byCat).map(id => ({ c: catById(id), v: ys.byCat[id] })).sort((a, b) => b.v - a.v);
+  h += '<section class="card"><h3>By header · ' + y + '</h3>' + (rows.length ? '<table><tr><th>Header</th><th>Spent</th><th>Share</th><th>Per month</th></tr>' + rows.map(r => '<tr><td>' + esc(r.c.icon + ' ' + r.c.name) + '</td><td class="num">' + fmt(r.v) + '</td><td class="num">' + (r.v / ys.exp * 100).toFixed(0) + '%</td><td class="num">' + fmt(Math.round(nm ? r.v / nm : 0)) + '</td></tr>').join('') + '<tr><td><b>Total</b></td><td class="num"><b>' + fmt(ys.exp) + '</b></td><td></td><td class="num"><b>' + fmt(Math.round(nm ? ys.exp / nm : 0)) + '</b></td></tr></table><p class="note" style="margin-top:8px">Per month is spent divided by the ' + nm + ' month' + (nm === 1 ? '' : 's') + ' of ' + y + ' that have records.</p>' : '<div class="empty">No spending recorded in ' + y + '.</div>') + '</section>';
+  const years = [...new Set(S.tx.map(t => yearOf(t.date)))].sort();
+  if (years.length > 1) h += '<section class="card"><h3>Year by year</h3><table><tr><th>Year</th><th>Income</th><th>Spent</th><th>Net</th></tr>' + years.map(yy => { const q = yearStats(yy); return '<tr><td>' + yy + '</td><td class="num">' + fmt(q.inc) + '</td><td class="num">' + fmt(q.exp) + '</td><td class="num">' + fmt(q.inc - q.exp) + '</td></tr>'; }).join('') + '</table><p class="note" style="margin-top:8px">Years can have different numbers of recorded months.</p></section>';
+  h += '<section class="card"><h3>Reports</h3><div class="actions"><button class="btn" data-action="export-xlsx">Download Excel workbook</button></div></section>';
+  return h;
+}
 function viewInsights() {
+  if (S.iview === 'year') return viewInsightsYear();
   const st = stats(S.month), n = daysIn(S.month), now = todayStr();
   const elapsed = now.startsWith(S.month) ? +now.slice(8) : (now < S.month + '-01' ? 0 : n);
   const exps = st.list.filter(t => t.type === 'expense').sort((a, b) => b.amount - a.amount);
   const avg = elapsed ? st.exp / elapsed : 0, rate = st.inc > 0 ? (st.inc - st.exp) / st.inc * 100 : null;
   const tr = trendChart();
-  let h = '<div class="metrics"><div class="metric"><small>Avg per day</small><b class="num">' + money(avg) + '</b></div><div class="metric"><small>Saved of income</small><b class="num">' + (rate === null ? '–' : rate.toFixed(0) + '%') + '</b></div><div class="metric"><small>Biggest expense</small><b class="num">' + (exps[0] ? money(exps[0].amount) : '–') + '</b></div><div class="metric"><small>Transactions</small><b class="num">' + st.n + '</b></div></div>';
+  let h = insightsSwitch() + '<div class="metrics"><div class="metric"><small>Avg per day</small><b class="num">' + money(avg) + '</b></div><div class="metric"><small>Saved of income</small><b class="num">' + (rate === null ? '–' : rate.toFixed(0) + '%') + '</b></div><div class="metric"><small>Biggest expense</small><b class="num">' + (exps[0] ? money(exps[0].amount) : '–') + '</b></div><div class="metric"><small>Transactions</small><b class="num">' + st.n + '</b></div></div>';
   h += '<section class="card chart"><h3>Last 6 months</h3><div class="legendrow"><span><i class="sw" style="background:var(--s1)"></i>Income</span><span><i class="sw" style="background:var(--s2)"></i>Spent</span></div>' + tr.svg + '<div class="readout num" id="trendRead">' + monthLabel(S.month) + ': income ' + money(st.inc) + ' · spent ' + money(st.exp) + '</div>' +
     '<details><summary>View as table</summary><table><tr><th>Month</th><th>Income</th><th>Spent</th><th>Net</th></tr>' + tr.data.map(d => '<tr><td>' + monthShort(d.m) + '</td><td class="num">' + fmt(d.inc) + '</td><td class="num">' + fmt(d.exp) + '</td><td class="num">' + fmt(d.inc - d.exp) + '</td></tr>').join('') + '</table></details></section>';
   h += '<section class="card chart"><h3>Daily spending · ' + monthLabel(S.month) + '</h3>' + (st.exp > 0 ? dailyChart(st) + '<div class="readout num" id="dayRead">Tap a bar for that day.</div>' : '<div class="empty">No spending recorded.</div>') + '</section>';
@@ -309,7 +331,7 @@ function render() {
   if (S.tab === 'bills') autoPlan();
   const v = $('#view');
   v.innerHTML = ({ home: viewHome, bills: viewBills, history: viewHistory, budgets: viewBudgets, insights: viewInsights, more: viewMore })[S.tab]();
-  $('#monthLabel').textContent = monthLabel(S.month);
+  $('#monthLabel').textContent = (S.tab === 'insights' && S.iview === 'year') ? S.month.slice(0, 4) : monthLabel(S.month);
   $('#monthbar').classList.toggle('hidden', S.tab === 'more');
   document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === S.tab));
 }
@@ -895,6 +917,8 @@ function exportXlsx() {
   const mat = [['Category'].concat(months.map(monthLabel)).concat(['Total'])].concat(ecats.map(c => { const vals = months.map(m => stats(m).byCat[c.id] || 0); return [c.name].concat(vals).concat([vals.reduce((a, b) => a + b, 0)]); }));
   const tot = ['Total'].concat(months.map(m => stats(m).exp)); tot.push(tot.slice(1).reduce((a, b) => a + b, 0)); mat.push(tot);
   const ws3 = XLSX.utils.aoa_to_sheet(mat); ws3['!cols'] = [{ wch: 26 }].concat(months.map(() => ({ wch: 14 })), [{ wch: 14 }]); XLSX.utils.book_append_sheet(wb, ws3, 'Spending by Category');
+  const yrs = [...new Set(S.tx.map(t => yearOf(t.date)))].sort(), ys = [['Year', 'Income', 'Expenses', 'Net', 'Months with records']].concat(yrs.map(y => { const q = yearStats(y); return [y, q.inc, q.exp, q.inc - q.exp, q.months.size]; }));
+  const wsy = XLSX.utils.aoa_to_sheet(ys); wsy['!cols'] = [{ wch: 8 }, { wch: 14 }, { wch: 14 }, { wch: 14 }, { wch: 18 }]; XLSX.utils.book_append_sheet(wb, wsy, 'Yearly Summary');
   const bud = [['Category', 'Monthly budget']].concat(S.cats.filter(c => c.type === 'expense' && S.budgets[c.id] > 0).map(c => [c.name, S.budgets[c.id]]));
   const ws4 = XLSX.utils.aoa_to_sheet(bud); ws4['!cols'] = [{ wch: 26 }, { wch: 16 }]; XLSX.utils.book_append_sheet(wb, ws4, 'Budgets');
   if (S.lines.length) {
@@ -965,8 +989,9 @@ document.addEventListener('click', async e => {
     case 'bill-del': delBill(); break;
     case 'cat-inline': { const from = el.dataset.from; if (from === 'line') readLineDraft(); else readBillDraft(); S.catBack = id => { const dr = from === 'line' ? S.lineDraft : S.billDraft; if (id) dr.catId = id; if (from === 'line') renderLineSheet(false); else renderBillForm(); }; openCatForm(null, true); break; }
     case 'cat-back': if (S.catBack) { const f = S.catBack; S.catBack = null; f(null); } else openCats(); break;
-    case 'month-prev': S.month = shiftMonth(S.month, -1); render(); break;
-    case 'month-next': S.month = shiftMonth(S.month, 1); render(); break;
+    case 'iview': S.iview = el.dataset.v; render(); break;
+    case 'month-prev': S.month = shiftMonth(S.month, S.tab === 'insights' && S.iview === 'year' ? -12 : -1); render(); break;
+    case 'month-next': S.month = shiftMonth(S.month, S.tab === 'insights' && S.iview === 'year' ? 12 : 1); render(); break;
     case 'month-now': S.month = ym(todayStr()); render(); break;
     case 'add': openAddExpense(); break;
     case 'oneoff': openTxSheet(null); break;

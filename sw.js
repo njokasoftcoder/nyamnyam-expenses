@@ -1,5 +1,5 @@
 /* Nyam Nyam Expense Tracker - offline cache. Bump CACHE when files change. */
-const CACHE = 'nyamnyam-exp-v3';
+const CACHE = 'nyamnyam-exp-v4';
 const FILES = [
   './', 'index.html', 'style.css', 'app.js', 'manifest.json',
   'lib/xlsx.full.min.js', 'lib/pdf.min.js', 'lib/pdf.worker.min.js',
