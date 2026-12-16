@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Nyam Nyam Expense Tracker</title>
+<meta name="claude:search" content="A private monthly expense and income tracker for a phone, branded Nyam Nyam Inc with a gold quill on dark brown. Add transactions, set category budgets, see charts and monthly summaries, import an Excel or CSV sheet, and export to Excel or PDF. Data stays on the device. Similar to a personal budget or money manager app.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#1c100d">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Nyam Nyam">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" type="image/png" href="icons/favicon.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="splash"><img src="icons/logo-lockup.png" alt="Nyam Nyam Inc - Haraka Upesi"></div>
+
+<div id="app">
+  <header class="top">
+    <div class="brand">
+      <img src="icons/quill.png" alt="">
+      <div><div class="nm">Nyam Nyam Inc</div><div class="sub">Expense Tracker</div></div>
+    </div>
+    <div class="monthbar" id="monthbar">
+      <button data-action="month-prev" aria-label="Previous month">&#8249;</button>
+      <button class="ml" id="monthLabel" data-action="month-now" aria-label="Jump to this month"></button>
+      <button data-action="month-next" aria-label="Next month">&#8250;</button>
+    </div>
+  </header>
+  <main id="view"></main>
+</div>
+
+<button class="fab" data-action="add" aria-label="Add transaction">+</button>
+
+<nav class="tabs" aria-label="Main">
+  <div class="in">
+    <button data-action="tab" data-tab="home"><svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>Home</button>
+    <button data-action="tab" data-tab="bills"><svg viewBox="0 0 24 24"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/></svg>Bills</button>
+    <button data-action="tab" data-tab="history"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>History</button>
+    <button data-action="tab" data-tab="insights"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/></svg>Insights</button>
+    <button data-action="tab" data-tab="more"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg>More</button>
+  </div>
+</nav>
+
+<div id="sheetHost"></div>
+<div id="dlg" class="hidden"></div>
+<div id="toast" role="status"></div>
+<div id="printReport"></div>
+
+<script src="lib/xlsx.full.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
