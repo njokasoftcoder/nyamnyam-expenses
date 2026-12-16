@@ -4,7 +4,7 @@
 (function () {
 
 /* ---------- constants ---------- */
-const APP_VER = '3.1.0';
+const APP_VER = '3.1.1';
 const PAL = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef'];
 const OTHER_C = '#8a7568';
 const METHODS = ['M-Pesa', 'Cash', 'Bank', 'Card', 'Other'];
@@ -345,7 +345,7 @@ function openTxSheet(id, keep) {
 }
 function readDraft() {
   const d = S.draft; if (!d || !$('#fAmount')) return;
-  d.amount = $('#fAmount').value; d.date = $('#fDate').value; d.note = $('#fNote').value; d.method = $('#fMethod').value;
+  d.amount = $('#fAmount').value; d.date = $('#fDate').value; d.note = $('#fNote').value.replace(/\s*\n\s*/g, ' '); d.method = $('#fMethod').value;
 }
 function renderTxSheet(focus) {
   const d = S.draft, cats = S.cats.filter(c => c.type === d.type);
@@ -354,7 +354,7 @@ function renderTxSheet(focus) {
     '<div class="amtbox"><span>' + esc(S.settings.currency) + '</span><input id="fAmount" inputmode="decimal" autocomplete="off" placeholder="0" value="' + esc(d.amount) + '"></div>' +
     '<div class="lbl">Category</div><div class="chips">' + cats.map(c => '<button class="chip ' + (d.catId === c.id ? 'on' : '') + '" data-action="pick-cat" data-id="' + esc(c.id) + '"><span>' + esc(c.icon) + '</span>' + esc(c.name) + '</button>').join('') + '</div>' +
     '<div class="row2"><label class="f">Date<input type="date" id="fDate" value="' + esc(d.date) + '"></label><label class="f">Paid via<select id="fMethod">' + METHODS.map(m => '<option' + (m === d.method ? ' selected' : '') + '>' + m + '</option>').join('') + '</select></label></div>' +
-    '<label class="f">Note<input id="fNote" maxlength="120" placeholder="What was it for? (optional)" value="' + esc(d.note) + '"></label>' +
+    '<label class="f">Note<textarea id="fNote" class="ta" rows="2" maxlength="120" placeholder="What was it for? (optional)">' + esc(d.note) + '</textarea></label>' +
     '<div class="actions ' + (d.id ? 'two' : '') + '">' + (d.id ? '<button class="btn danger" data-action="del-tx">Delete</button>' : '') + '<button class="btn" data-action="save-tx">Save</button>' + (d.id ? '' : '<button class="btn ghost" data-action="save-add">Save and add another</button>') + '</div>');
   if (focus && !d.id) setTimeout(() => { const a = $('#fAmount'); if (a) a.focus(); }, 60);
 }
@@ -485,7 +485,7 @@ function openLineSheet(id, catId) {
     : { id: null, month: S.month, name: '', catId: catId || '', planned: '', paid: '', method: S.lastMethod, date: payDate(S.month), note: '', payee: '', code: '', addStd: true };
   renderLineSheet(true);
 }
-function readLineDraft() { const d = S.lineDraft; if (!d || !$('#lName')) return; d.name = $('#lName').value; d.planned = $('#lPlanned').value; d.paid = $('#lPaid').value; d.method = $('#lMethod').value; d.date = $('#lDate').value; d.note = $('#lNote').value; d.payee = $('#lPayee').value; d.code = $('#lCode').value; const a = $('#lStd'); if (a) d.addStd = a.checked; }
+function readLineDraft() { const d = S.lineDraft; if (!d || !$('#lName')) return; d.name = $('#lName').value; d.planned = $('#lPlanned').value; d.paid = $('#lPaid').value; d.method = $('#lMethod').value; d.date = $('#lDate').value; d.note = $('#lNote').value.replace(/\s*\n\s*/g, ' '); d.payee = $('#lPayee').value; d.code = $('#lCode').value; const a = $('#lStd'); if (a) d.addStd = a.checked; }
 function renderLineSheet(focus) {
   const d = S.lineDraft, n = d.id ? proofsOf(d.id).length : 0;
   openSheet('<div class="sheet-head"><h2>' + (d.id ? 'Edit bill' : 'Add a bill') + ' · ' + monthShort(d.month) + '</h2><button class="x" data-action="close" aria-label="Close">✕</button></div>' +
@@ -494,7 +494,7 @@ function renderLineSheet(focus) {
     '<button class="btn ghost block" data-action="line-fullpaid" style="margin-bottom:12px">Mark fully paid</button>' +
     '<div class="row2"><label class="f">Paid via<select id="lMethod">' + METHODS.map(m => '<option' + (m === d.method ? ' selected' : '') + '>' + m + '</option>').join('') + '</select></label><label class="f">Date paid<input type="date" id="lDate" min="' + d.month + '-01" max="' + lastDay(d.month) + '" value="' + esc(d.date) + '"></label></div>' +
     '<div class="row2"><label class="f">Paid to<input id="lPayee" maxlength="40" placeholder="name, optional" value="' + esc(d.payee) + '"></label><label class="f">M-Pesa code<input id="lCode" maxlength="12" autocapitalize="characters" autocomplete="off" placeholder="optional" value="' + esc(d.code) + '"></label></div>' +
-    '<label class="f">Note<input id="lNote" maxlength="80" placeholder="optional" value="' + esc(d.note) + '"></label>' +
+    '<label class="f">Note<textarea id="lNote" class="ta" rows="2" maxlength="80" placeholder="optional">' + esc(d.note) + '</textarea></label>' +
     (d.id ? '' : '<label style="display:flex;gap:10px;align-items:center;margin-top:14px;color:var(--muted)"><input type="checkbox" id="lStd" style="width:20px;height:20px"' + (d.addStd ? ' checked' : '') + '> Also add to my standard bills</label>') +
     '<button class="btn ghost block" data-action="line-proofs" style="margin-top:14px">' + CLIP + ' ' + (d.id ? 'Proof of payment (' + n + ')' : 'Save and add proof of payment') + '</button>' +
     '<div class="actions ' + (d.id ? 'two' : '') + '">' + (d.id ? '<button class="btn danger" data-action="line-del">Remove</button>' : '') + '<button class="btn" data-action="line-save">Save</button></div>');
@@ -1063,7 +1063,9 @@ document.addEventListener('change', async e => {
     await pBudget(id); render(); toast('Budget saved');
   }
 });
-document.addEventListener('input', e => { if (e.target.id === 'q') { S.q = e.target.value; $('#histList').innerHTML = historyList(); } });
+const grow = t => { t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight + 2, 160) + 'px'; };
+new MutationObserver(() => document.querySelectorAll('textarea.ta').forEach(grow)).observe(document.body, { childList: true, subtree: true });
+document.addEventListener('input', e => { if (e.target.classList && e.target.classList.contains('ta')) grow(e.target); if (e.target.id === 'q') { S.q = e.target.value; $('#histList').innerHTML = historyList(); } });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (!$('#dlg').classList.contains('hidden') || !S.settings.onboarded) return; closeSheet(); } if (e.key === 'Enter' && e.target.id === 'fAmount') { e.preventDefault(); saveTx(false); } });
 
 /* ---------- boot ---------- */
