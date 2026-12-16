@@ -4,7 +4,7 @@
 (function () {
 
 /* ---------- constants ---------- */
-const APP_VER = '2.0.0';
+const APP_VER = '3.0.0';
 const PAL = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef'];
 const OTHER_C = '#8a7568';
 const METHODS = ['M-Pesa', 'Cash', 'Bank', 'Card', 'Other'];
@@ -23,7 +23,7 @@ const DEFAULT_CATS = [
 
 /* ---------- state ---------- */
 const S = {
-  tx: [], cats: [], budgets: {}, bills: [], lines: [], settings: { currency: 'KES' },
+  tx: [], cats: [], budgets: {}, bills: [], lines: [], proofs: [], collapsed: {}, seed: null, settings: { currency: 'KES' },
   month: '', tab: 'home', q: '', ftype: 'all', fcat: '', draft: null, lastMethod: 'M-Pesa', persistMode: 'idb'
 };
 let db = null;
@@ -56,10 +56,10 @@ function openDB() {
   return new Promise((res, rej) => {
     if (!window.indexedDB) return rej(new Error('IndexedDB unavailable'));
     let r;
-    try { r = indexedDB.open('nyamnyam-expenses', 2); } catch (e) { return rej(e); }
+    try { r = indexedDB.open('nyamnyam-expenses', 3); } catch (e) { return rej(e); }
     r.onupgradeneeded = () => {
       const d = r.result, mk = (n, k) => { if (!d.objectStoreNames.contains(n)) d.createObjectStore(n, { keyPath: k }); };
-      mk('tx', 'id'); mk('cats', 'id'); mk('budgets', 'catId'); mk('settings', 'key'); mk('bills', 'id'); mk('lines', 'id');
+      mk('tx', 'id'); mk('cats', 'id'); mk('budgets', 'catId'); mk('settings', 'key'); mk('bills', 'id'); mk('lines', 'id'); mk('proofs', 'id'); mk('pblobs', 'id');
     };
     r.onsuccess = () => res(r.result);
     r.onerror = () => rej(r.error);
@@ -68,7 +68,7 @@ function openDB() {
 }
 const idbAll = store => new Promise((res, rej) => { const q = db.transaction(store).objectStore(store).getAll(); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
 function idbRun(store, fn) { return new Promise((res, rej) => { const t = db.transaction(store, 'readwrite'); fn(t.objectStore(store)); t.oncomplete = () => res(); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error); }); }
-function lsSave() { try { localStorage.setItem('nyamnyam-expenses-v1', JSON.stringify({ tx: S.tx, cats: S.cats, budgets: S.budgets, bills: S.bills, lines: S.lines, settings: S.settings })); } catch (e) { /* memory only */ } }
+function lsSave() { try { localStorage.setItem('nyamnyam-expenses-v1', JSON.stringify({ tx: S.tx, cats: S.cats, budgets: S.budgets, bills: S.bills, lines: S.lines, proofs: S.proofs, settings: S.settings })); } catch (e) { /* memory only */ } }
 function lsLoad() { try { const j = JSON.parse(localStorage.getItem('nyamnyam-expenses-v1') || 'null'); return j; } catch (e) { return null; } }
 function pTx(arr) { if (db) return idbRun('tx', s => arr.forEach(v => s.put(v))).catch(() => {}); lsSave(); return Promise.resolve(); }
 function pTxDel(id) { if (db) return idbRun('tx', s => s.delete(id)).catch(() => {}); lsSave(); return Promise.resolve(); }
@@ -80,15 +80,29 @@ function pBillDel(id) { if (db) return idbRun('bills', s => s.delete(id)).catch(
 function pLine(arr) { if (db) return idbRun('lines', s => arr.forEach(v => s.put(v))).catch(() => {}); lsSave(); return Promise.resolve(); }
 function pLineDel(id) { if (db) return idbRun('lines', s => s.delete(id)).catch(() => {}); lsSave(); return Promise.resolve(); }
 function pSetting(k) { if (db) return idbRun('settings', s => s.put({ key: k, value: S.settings[k] })).catch(() => {}); lsSave(); return Promise.resolve(); }
+function pProof(rec, blob) {
+  if (!db) { lsSave(); return Promise.resolve(); }
+  return new Promise((res, rej) => { const t = db.transaction(['proofs', 'pblobs'], 'readwrite'); t.objectStore('proofs').put(rec); if (blob) t.objectStore('pblobs').put({ id: rec.id, blob }); t.oncomplete = () => res(); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error); });
+}
+function pProofDel(id) {
+  if (!db) { lsSave(); return Promise.resolve(); }
+  return new Promise(res => { const t = db.transaction(['proofs', 'pblobs'], 'readwrite'); t.objectStore('proofs').delete(id); t.objectStore('pblobs').delete(id); t.oncomplete = () => res(); t.onerror = () => res(); t.onabort = () => res(); });
+}
+function getBlob(id) {
+  if (!db) return Promise.resolve(null);
+  return new Promise(res => { try { const q = db.transaction('pblobs').objectStore('pblobs').get(id); q.onsuccess = () => res(q.result ? q.result.blob : null); q.onerror = () => res(null); } catch (e) { res(null); } });
+}
+function putBlob(id, blob) { return db ? idbRun('pblobs', s => s.put({ id, blob })).catch(() => {}) : Promise.resolve(); }
 async function pReplaceAll() {
   if (!db) { lsSave(); return; }
-  for (const st of ['tx', 'cats', 'budgets', 'settings', 'bills', 'lines']) await idbRun(st, s => s.clear());
+  for (const st of ['tx', 'cats', 'budgets', 'settings', 'bills', 'lines', 'proofs', 'pblobs']) await idbRun(st, s => s.clear());
   await idbRun('tx', s => S.tx.forEach(v => s.put(v)));
   await idbRun('cats', s => S.cats.forEach(v => s.put(v)));
   await idbRun('budgets', s => Object.keys(S.budgets).forEach(k => s.put({ catId: k, amount: S.budgets[k] })));
   await idbRun('settings', s => Object.keys(S.settings).forEach(k => s.put({ key: k, value: S.settings[k] })));
   await idbRun('bills', s => S.bills.forEach(v => s.put(v)));
   await idbRun('lines', s => S.lines.forEach(v => s.put(v)));
+  await idbRun('proofs', s => S.proofs.forEach(v => s.put(v)));
 }
 function defaultBills() { return [['House Rent', 'rent'], ['Electricity', 'utilities'], ['Internet', 'utilities'], ['Shopping', 'food'], ['Fuel', 'transport'], ['Airtime', 'airtime'], ['School Fees', 'education'], ['Savings', 'savings']].map((a, i) => ({ id: 'b_std' + i, name: a[0], catId: a[1], planned: 0, method: '', order: i })); }
 function defaultCats() { return DEFAULT_CATS.map(a => ({ id: a[0], icon: a[1], name: a[2], type: a[3], color: a[4] })); }
@@ -98,11 +112,11 @@ async function loadAll() {
     S.tx = await idbAll('tx'); S.cats = await idbAll('cats');
     (await idbAll('budgets')).forEach(b => S.budgets[b.catId] = b.amount);
     (await idbAll('settings')).forEach(s => S.settings[s.key] = s.value);
-    S.bills = await idbAll('bills'); S.lines = await idbAll('lines');
+    S.bills = await idbAll('bills'); S.lines = await idbAll('lines'); S.proofs = await idbAll('proofs');
     if (!S.cats.length) { S.cats = defaultCats(); await idbRun('cats', s => S.cats.forEach(c => s.put(c))); }
   } else {
     const j = lsLoad();
-    if (j) { S.tx = j.tx || []; S.cats = j.cats || []; S.budgets = j.budgets || {}; S.bills = j.bills || []; S.lines = j.lines || []; S.settings = Object.assign(S.settings, j.settings || {}); }
+    if (j) { S.tx = j.tx || []; S.cats = j.cats || []; S.budgets = j.budgets || {}; S.bills = j.bills || []; S.lines = j.lines || []; S.proofs = j.proofs || []; S.settings = Object.assign(S.settings, j.settings || {}); }
     if (!S.cats.length) S.cats = defaultCats();
     if (!lsLoad()) S.persistMode = 'mem';
   }
@@ -372,7 +386,7 @@ function autoPlan() {
 async function syncLineTx(l, date) {
   const t = l.txId ? S.tx.find(x => x.id === l.txId) : null;
   if (l.paid > 0) {
-    const note = l.note ? l.name + ' · ' + l.note : l.name;
+    const note = [l.name, l.payee, l.note].filter(Boolean).join(' · ');
     if (t) { Object.assign(t, { type: 'expense', amount: l.paid, catId: l.catId, date: date || t.date, note, method: l.method || 'Other', lineId: l.id }); await pTx([t]); }
     else { const nt = { id: 'tx_' + uid(), type: 'expense', amount: l.paid, catId: l.catId, date: date || payDate(l.month), note, method: l.method || 'Other', created: Date.now(), lineId: l.id }; S.tx.push(nt); l.txId = nt.id; await pTx([nt]); }
   } else if (t) { S.tx = S.tx.filter(x => x.id !== t.id); await pTxDel(t.id); l.txId = null; }
@@ -391,12 +405,32 @@ async function toggleLine(id) {
   else { openLineSheet(id); return; }
   render();
 }
+const proofsOf = id => S.proofs.filter(p => p.lineId === id).sort((a, b) => a.created - b.created);
+const CLIP = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>';
 function lineRow(l) {
-  const c = catById(l.catId), st = lineStatus(l);
-  const label = st === 'paid' ? 'Paid' : st === 'over' ? 'Paid over plan' : st === 'part' ? 'Part paid · ' + money(l.planned - l.paid) + ' left' : (l.planned > 0 ? 'Unpaid' : 'Set amount');
-  return '<div class="bl"><button class="chk ' + (st === 'paid' || st === 'over' ? 'on' : st === 'part' ? 'part' : '') + '" data-action="line-toggle" data-id="' + l.id + '" aria-label="' + (l.paid > 0 ? 'Mark unpaid' : 'Mark paid') + ': ' + esc(l.name) + '"></button>' +
-    '<button class="blmain" data-action="line-edit" data-id="' + l.id + '"><span class="ic" style="background:' + tint(catColor(c), .2) + ';width:34px;height:34px;font-size:16px">' + esc(c.icon) + '</span><span class="mid"><div class="t1">' + esc(l.name) + '</div><div class="t2">' + esc(label) + (l.method ? ' · ' + esc(l.method) : '') + '</div></span>' +
-    '<span class="blamt"><b class="num">' + (l.planned > 0 ? fmt(l.planned) : '–') + '</b><small class="num">' + (l.paid > 0 ? 'paid ' + fmt(l.paid) : '') + '</small></span></button></div>';
+  const st = lineStatus(l), n = proofsOf(l.id).length;
+  const sub = st === 'paid' ? 'Paid' : st === 'over' ? 'Paid over plan' : st === 'part' ? 'Part paid · ' + fmt(l.planned - l.paid) + ' left' : (l.planned > 0 ? 'Unpaid' : 'Set amount');
+  return '<div class="tr"><button class="chk ' + (st === 'paid' || st === 'over' ? 'on' : st === 'part' ? 'part' : '') + '" data-action="line-toggle" data-id="' + l.id + '" aria-label="' + (l.paid > 0 ? 'Mark unpaid' : 'Mark paid') + ': ' + esc(l.name) + '"></button>' +
+    '<button class="trmain cols" data-action="line-edit" data-id="' + l.id + '"><span class="nm"><span class="t1">' + esc(l.name) + '</span><span class="t2">' + esc(sub) + (l.method ? ' · ' + esc(l.method) : '') + (l.payee ? ' · ' + esc(l.payee) : '') + '</span></span><b class="num r">' + (l.planned > 0 ? fmt(l.planned) : '–') + '</b><b class="num r ' + (l.paid > 0 ? 'pd' : 'dimt') + '">' + (l.paid > 0 ? fmt(l.paid) : '–') + '</b></button>' +
+    '<button class="clip ' + (n ? 'has' : '') + '" data-action="proof-open" data-id="' + l.id + '" aria-label="Proof of payment for ' + esc(l.name) + (n ? ' (' + n + ' attached)' : '') + '">' + CLIP + (n ? '<i>' + n + '</i>' : '') + '</button></div>';
+}
+function groupLines(lines) {
+  const g = {};
+  lines.forEach(l => { const k = l.catId || ''; const x = g[k] || (g[k] = { catId: k, lines: [], order: l.order || 0 }); x.lines.push(l); x.order = Math.min(x.order, l.order || 0); });
+  return Object.values(g).sort((a, b) => a.order - b.order).map(h => ({ catId: h.catId, lines: h.lines, cat: catById(h.catId), planned: sumBy(h.lines, l => l.planned), paid: sumBy(h.lines, l => l.paid) }));
+}
+function tableHtml(lines, pick) {
+  let h = '<div class="thead"><span></span><span class="cols"><span>Header / bill</span><span class="r">Planned</span><span class="r">Paid</span></span><span></span></div>';
+  groupLines(lines).forEach(g => {
+    const open = pick || !S.collapsed[g.catId], c = g.cat;
+    const inner = '<span class="nm"><span class="t1"><span class="hi" style="background:' + tint(catColor(c), .25) + '">' + esc(c.icon) + '</span>' + esc(c.name) + '</span><span class="t2">' + g.lines.length + (g.lines.length === 1 ? ' bill' : ' bills') + '</span></span><b class="num r">' + fmt(g.planned) + '</b><b class="num r">' + fmt(g.paid) + '</b>';
+    h += '<div class="hdr"><span class="hch">' + (pick ? '' : (open ? '▾' : '▸')) + '</span>' +
+      (pick ? '<div class="hdrmain cols">' + inner + '</div>' : '<button class="hdrmain cols" data-action="hdr-toggle" data-id="' + esc(g.catId) + '" aria-expanded="' + open + '">' + inner + '</button>') +
+      '<button class="addin" data-action="line-new-in" data-cat="' + esc(g.catId) + '" aria-label="Add a bill under ' + esc(c.name) + '">+</button></div>';
+    if (open) h += g.lines.map(lineRow).join('');
+  });
+  h += '<div class="ttot"><span></span><span class="cols"><b>Total</b><b class="num r">' + fmt(sumBy(lines, l => l.planned)) + '</b><b class="num r">' + fmt(sumBy(lines, l => l.paid)) + '</b></span><span></span></div>';
+  return h;
 }
 function viewBills() {
   const lines = monthLines(S.month), st = stats(S.month);
@@ -413,56 +447,71 @@ function viewBills() {
     const p = planned > 0 ? Math.min(paid / planned * 100, 100) : 0;
     h += '<section class="card hero"><div class="hero-label">Left to pay · ' + monthLabel(S.month) + '</div><div class="hero-num num">' + money(left) + '</div><div class="bar"><i style="width:' + p.toFixed(1) + '%"></i></div><div class="bud-sum"><div class="row"><span>' + nPaid + ' of ' + lines.length + ' bills paid</span><span class="num">' + money(paid) + ' / ' + money(planned) + '</span></div></div>' +
       '<div style="margin-top:12px"><div class="kvr"><span>Income</span><b class="num">' + money(st.inc) + '</b></div><div class="kvr"><span>Paid on bills</span><b class="num">' + money(paid) + '</b></div>' + (otherSum > 0 ? '<div class="kvr"><span>Other spending</span><b class="num">' + money(otherSum) + '</b></div>' : '') + '<div class="kvr"><span>Balance (income − spent)</span><b class="num ' + (st.bal < 0 ? 'negt' : '') + '">' + signMoney(st.bal) + '</b></div><div class="kvr"><span>Balance after all planned bills</span><b class="num ' + (st.inc - planned - otherSum < 0 ? 'negt' : '') + '">' + signMoney(st.inc - planned - otherSum) + '</b></div></div></section>';
-    h += '<section class="card"><h3>Bills</h3><div class="bl-head"><span>Tap the circle when paid</span><span>Planned</span></div>' + lines.map(lineRow).join('') + '<div class="actions"><button class="btn ghost" data-action="line-new">Add a bill</button></div></section>';
+    h += '<section class="card"><h3>Bills · headers and what you pay</h3><p class="note">Tap the circle when paid. Tap a bill to edit it. Tap the paperclip to add proof of payment. Tap + on a header to add a bill under it.</p><div class="tbl">' + tableHtml(lines) + '</div><div class="actions two"><button class="btn ghost" data-action="line-new">Add a bill</button><button class="btn ghost" data-action="hdr-new">Add a header</button></div></section>';
   }
   h += '<section class="card"><h3>Income</h3>' + (incomeTx.length ? '<div class="list">' + incomeTx.map(t => txRow(t, true)).join('') + '</div>' : '<div class="empty">No income recorded this month.</div>') + '<div class="actions"><button class="btn ghost" data-action="add-income">Add income</button></div></section>';
   if (other.length) h += '<section class="card"><h3>Other spending (not in the bill list)</h3><div class="list">' + other.sort((a, b) => b.date.localeCompare(a.date)).map(t => txRow(t, true)).join('') + '</div></section>';
-  h += '<div class="actions"><button class="btn ghost" data-action="bills-manage">Manage standard bills</button></div>';
+  h += '<div class="actions two"><button class="btn ghost" data-action="bills-manage">Standard bills</button><button class="btn ghost" data-action="cats">Manage headers</button></div>';
   return h;
 }
 function catChips(selId, action, from) {
   return '<div class="chips">' + S.cats.filter(c => c.type === 'expense').map(c => '<button class="chip ' + (selId === c.id ? 'on' : '') + '" data-action="' + action + '" data-id="' + esc(c.id) + '"><span>' + esc(c.icon) + '</span>' + esc(c.name) + '</button>').join('') + '<button class="chip" data-action="cat-inline" data-from="' + from + '">+ New category</button></div>';
 }
-function openLineSheet(id) {
+function openLineSheet(id, catId) {
   const l = id ? S.lines.find(x => x.id === id) : null, tx = l && l.txId ? S.tx.find(x => x.id === l.txId) : null;
-  S.lineDraft = l ? { id: l.id, month: l.month, name: l.name, catId: l.catId, planned: l.planned ? String(l.planned) : '', paid: l.paid ? String(l.paid) : '', method: l.method || S.lastMethod, date: tx ? tx.date : payDate(l.month), note: l.note || '', addStd: false }
-    : { id: null, month: S.month, name: '', catId: '', planned: '', paid: '', method: S.lastMethod, date: payDate(S.month), note: '', addStd: true };
+  S.lineDraft = l ? { id: l.id, month: l.month, name: l.name, catId: l.catId, planned: l.planned ? String(l.planned) : '', paid: l.paid ? String(l.paid) : '', method: l.method || S.lastMethod, date: tx ? tx.date : payDate(l.month), note: l.note || '', payee: l.payee || '', code: l.code || '', addStd: false }
+    : { id: null, month: S.month, name: '', catId: catId || '', planned: '', paid: '', method: S.lastMethod, date: payDate(S.month), note: '', payee: '', code: '', addStd: true };
   renderLineSheet(true);
 }
-function readLineDraft() { const d = S.lineDraft; if (!d || !$('#lName')) return; d.name = $('#lName').value; d.planned = $('#lPlanned').value; d.paid = $('#lPaid').value; d.method = $('#lMethod').value; d.date = $('#lDate').value; d.note = $('#lNote').value; const a = $('#lStd'); if (a) d.addStd = a.checked; }
+function readLineDraft() { const d = S.lineDraft; if (!d || !$('#lName')) return; d.name = $('#lName').value; d.planned = $('#lPlanned').value; d.paid = $('#lPaid').value; d.method = $('#lMethod').value; d.date = $('#lDate').value; d.note = $('#lNote').value; d.payee = $('#lPayee').value; d.code = $('#lCode').value; const a = $('#lStd'); if (a) d.addStd = a.checked; }
 function renderLineSheet(focus) {
-  const d = S.lineDraft;
-  openSheet('<div class="sheet-head"><h2>' + (d.id ? 'Update bill' : 'Add a bill') + ' · ' + monthShort(d.month) + '</h2><button class="x" data-action="close" aria-label="Close">✕</button></div>' +
-    '<label class="f">Bill name<input id="lName" maxlength="50" placeholder="e.g. House Rent" value="' + esc(d.name) + '"></label><div class="lbl" style="margin-top:14px">Category</div>' + catChips(d.catId, 'line-cat', 'line') +
+  const d = S.lineDraft, n = d.id ? proofsOf(d.id).length : 0;
+  openSheet('<div class="sheet-head"><h2>' + (d.id ? 'Edit bill' : 'Add a bill') + ' · ' + monthShort(d.month) + '</h2><button class="x" data-action="close" aria-label="Close">✕</button></div>' +
+    '<label class="f">Bill name<input id="lName" maxlength="50" placeholder="e.g. House Rent" value="' + esc(d.name) + '"></label><div class="lbl" style="margin-top:14px">Header (category)</div>' + catChips(d.catId, 'line-cat', 'line') +
     '<div class="row2"><label class="f">Planned (' + esc(S.settings.currency) + ')<input id="lPlanned" inputmode="decimal" placeholder="0" value="' + esc(d.planned) + '"></label><label class="f">Paid (' + esc(S.settings.currency) + ')<input id="lPaid" inputmode="decimal" placeholder="0" value="' + esc(d.paid) + '"></label></div>' +
     '<button class="btn ghost block" data-action="line-fullpaid" style="margin-bottom:12px">Mark fully paid</button>' +
     '<div class="row2"><label class="f">Paid via<select id="lMethod">' + METHODS.map(m => '<option' + (m === d.method ? ' selected' : '') + '>' + m + '</option>').join('') + '</select></label><label class="f">Date paid<input type="date" id="lDate" min="' + d.month + '-01" max="' + lastDay(d.month) + '" value="' + esc(d.date) + '"></label></div>' +
+    '<div class="row2"><label class="f">Paid to<input id="lPayee" maxlength="40" placeholder="name, optional" value="' + esc(d.payee) + '"></label><label class="f">M-Pesa code<input id="lCode" maxlength="12" autocapitalize="characters" autocomplete="off" placeholder="optional" value="' + esc(d.code) + '"></label></div>' +
     '<label class="f">Note<input id="lNote" maxlength="80" placeholder="optional" value="' + esc(d.note) + '"></label>' +
     (d.id ? '' : '<label style="display:flex;gap:10px;align-items:center;margin-top:14px;color:var(--muted)"><input type="checkbox" id="lStd" style="width:20px;height:20px"' + (d.addStd ? ' checked' : '') + '> Also add to my standard bills</label>') +
+    '<button class="btn ghost block" data-action="line-proofs" style="margin-top:14px">' + CLIP + ' ' + (d.id ? 'Proof of payment (' + n + ')' : 'Save and add proof of payment') + '</button>' +
     '<div class="actions ' + (d.id ? 'two' : '') + '">' + (d.id ? '<button class="btn danger" data-action="line-del">Remove</button>' : '') + '<button class="btn" data-action="line-save">Save</button></div>');
   if (focus && !d.id) setTimeout(() => { const a = $('#lName'); if (a) a.focus(); }, 60);
 }
-async function saveLine() {
+function codeTaken(code, lineId, forProof) {
+  if (!code) return null;
+  const p = S.proofs.find(x => x.code === code && (forProof || x.lineId !== lineId));
+  if (p) return S.lines.find(l => l.id === p.lineId) || { name: 'another bill', month: S.month };
+  return S.lines.find(l => l.code === code && l.id !== lineId) || null;
+}
+const dupMsg = (code, l) => 'M-Pesa code ' + code + ' is already recorded on "' + l.name + '" · ' + monthLabel(l.month) + '.';
+async function saveLine(thenProofs) {
   readLineDraft(); const d = S.lineDraft, name = d.name.trim();
   if (!name) return toast('Give the bill a name');
-  if (!d.catId) return toast('Pick a category');
+  if (!d.catId) return toast('Pick a header');
   const planned = d.planned.trim() ? evalAmount(d.planned) : 0, paid = d.paid.trim() ? evalAmount(d.paid) : 0;
   if (planned === null || planned < 0 || paid === null || paid < 0) return toast('Check the amounts');
   if (paid > 0 && !(/^\d{4}-\d{2}-\d{2}$/.test(d.date) && d.date.startsWith(d.month))) return toast('Date paid must be in ' + monthLabel(d.month));
-  const r2 = n => Math.round(n * 100) / 100; let l;
-  if (d.id) { l = S.lines.find(x => x.id === d.id); Object.assign(l, { name, catId: d.catId, planned: r2(planned), paid: r2(paid), method: d.method, note: d.note.trim() }); }
+  const code = (d.code || '').replace(/\s+/g, '').toUpperCase();
+  if (code && !/^[A-Z0-9]{8,12}$/.test(code)) return toast('Check the M-Pesa code');
+  const dup = codeTaken(code, d.id, false); if (dup) return toast(dupMsg(code, dup));
+  const payee = d.payee.trim(), r2 = n => Math.round(n * 100) / 100; let l;
+  if (d.id) { l = S.lines.find(x => x.id === d.id); Object.assign(l, { name, catId: d.catId, planned: r2(planned), paid: r2(paid), method: d.method, note: d.note.trim(), payee, code }); }
   else {
-    l = { id: 'l_' + uid(), month: d.month, billId: null, name, catId: d.catId, planned: r2(planned), paid: r2(paid), method: d.method, note: d.note.trim(), order: Math.max(-1, ...S.lines.filter(x => x.month === d.month).map(x => x.order || 0)) + 1, txId: null };
+    l = { id: 'l_' + uid(), month: d.month, billId: null, name, catId: d.catId, planned: r2(planned), paid: r2(paid), method: d.method, note: d.note.trim(), payee, code, order: Math.max(-1, ...S.lines.filter(x => x.month === d.month).map(x => x.order || 0)) + 1, txId: null };
     S.lines.push(l);
     if (d.addStd) { const b = { id: 'b_' + uid(), name, catId: d.catId, planned: r2(planned), method: d.method, order: S.bills.length }; S.bills.push(b); l.billId = b.id; await pBill(b); }
   }
   S.lastMethod = d.method || S.lastMethod;
-  await syncLineTx(l, d.date); await pLine([l]); S.month = d.month; closeSheet(); toast('Saved'); render();
+  await syncLineTx(l, d.date); await pLine([l]); S.month = d.month; render();
+  if (thenProofs === true) { toast('Saved'); openProofs(l.id); } else { closeSheet(); toast('Saved'); }
 }
 async function delLine() {
   const d = S.lineDraft; if (!d.id) return;
-  if (!await ask('Remove "' + d.name + '" from ' + monthLabel(d.month) + '?' + (d.paid ? ' Its payment will be removed from your spending too.' : ''), 'Remove', true)) return;
+  const np = proofsOf(d.id).length;
+  if (!await ask('Remove "' + d.name + '" from ' + monthLabel(d.month) + '?' + (d.paid ? ' Its payment will be removed from your spending too.' : '') + (np ? ' Its ' + np + ' attached proof' + (np > 1 ? 's' : '') + ' will be deleted.' : ''), 'Remove', true)) return;
   const l = S.lines.find(x => x.id === d.id); l.paid = 0; await syncLineTx(l);
+  for (const p of proofsOf(d.id)) { S.proofs = S.proofs.filter(x => x.id !== p.id); await pProofDel(p.id); }
   S.lines = S.lines.filter(x => x.id !== d.id); await pLineDel(d.id); closeSheet(); toast('Removed'); render();
 }
 /* standard bills */
@@ -507,6 +556,162 @@ function billsPrintHtml() {
     '<tr><td><b>Total</b></td><td></td><td style="text-align:right"><b>' + fmt(sumBy(lines, l => l.planned)) + '</b></td><td style="text-align:right"><b>' + fmt(sumBy(lines, l => l.paid)) + '</b></td></tr></table>';
 }
 
+/* ---------- proof of payment ---------- */
+const KIND_ICON = { sms: '💬', pdf: '📄', image: '🖼️' };
+const kbSize = n => n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
+const MON3 = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+function titleCase(s) { return (s === s.toLowerCase() || s === s.toUpperCase()) ? s.toLowerCase().replace(/\b[a-z]/g, c => c.toUpperCase()) : s; }
+function cleanPayee(s) { return titleCase(String(s).replace(/\s*\+?\d[\d ]{7,}\s*$/, '').replace(/\s+for account.*$/i, '').replace(/[.\s]+$/, '').replace(/\s+/g, ' ').trim()); }
+function isoDate(d, m, y) { y = +y; if (y < 100) y += 2000; return y + '-' + pad2(+m) + '-' + pad2(+d); }
+function parseMpesaSms(raw) {
+  const t = String(raw).replace(/\s+/g, ' ').trim(), o = { code: '', amount: 0, date: '', payee: '', dir: '' };
+  const num = s => parseFloat(String(s).replace(/,/g, ''));
+  let m = t.match(/\b([A-Z0-9]{10})\s+Confirmed/i); if (m) o.code = m[1].toUpperCase();
+  if ((m = t.match(/Ksh\.?\s?([\d,]+(?:\.\d+)?)\s+(?:sent to|paid to)\s+(.+?)\s+on\s+\d/i))) { o.dir = 'sent'; o.amount = num(m[1]); o.payee = cleanPayee(m[2]); }
+  else if ((m = t.match(/You bought Ksh\.?\s?([\d,]+(?:\.\d+)?)\s+of airtime/i))) { o.dir = 'sent'; o.amount = num(m[1]); o.payee = 'Airtime'; }
+  else if ((m = t.match(/Ksh\.?\s?([\d,]+(?:\.\d+)?)\s+withdrawn from\s+(.+?)\s+on\s+\d/i))) { o.dir = 'sent'; o.amount = num(m[1]); o.payee = cleanPayee(m[2]); }
+  else if ((m = t.match(/received Ksh\.?\s?([\d,]+(?:\.\d+)?)\s+from\s+(.+?)\s+on\s+\d/i))) { o.dir = 'received'; o.amount = num(m[1]); o.payee = cleanPayee(m[2]); }
+  m = t.match(/\bon\s+(\d{1,2})\/(\d{1,2})\/(\d{2,4})/i); if (m) o.date = isoDate(m[1], m[2], m[3]);
+  return o;
+}
+function parseMpesaPdf(txt) {
+  const t = String(txt).replace(/\s+/g, ' ').trim(), o = { code: '', amount: 0, date: '', payee: '', dir: 'sent' };
+  let m = t.match(/Transaction No\.?:?\s*([A-Z0-9]{10})/i); if (m) o.code = m[1].toUpperCase();
+  if ((m = t.match(/Total Amount Paid:?\s*(?:KES|Ksh\.?)?\s*([\d,]+(?:\.\d+)?)/i))) o.amount = parseFloat(m[1].replace(/,/g, ''));
+  if ((m = t.match(/(?:Sent To|Paid To):?\s*(.+?)\s+(?:Total Amount|Transaction No|Payment Type|Phone Number|Date:|Hi )/i))) o.payee = cleanPayee(m[1]);
+  if ((m = t.match(/Date:?\s*(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]{3})[a-z]*\s+(\d{4})/i))) { const mo = MON3.indexOf(m[2].toLowerCase()); if (mo >= 0) o.date = m[3] + '-' + pad2(mo + 1) + '-' + pad2(+m[1]); }
+  return o;
+}
+function maskSms(raw) {
+  let s = String(raw).replace(/\s+/g, ' ').trim();
+  const i = s.search(/\s*(New M-?PESA balance|Transaction cost|Amount you can transact)/i); if (i > 0) s = s.slice(0, i).trim();
+  return s.replace(/\b(\d{4})\d{2,5}(\d{3})\b/g, '$1***$2');
+}
+function loadScript(src) { return new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('load ' + src)); document.head.appendChild(s); }); }
+async function loadPdfJs() {
+  if (window.pdfjsLib) return window.pdfjsLib;
+  const base = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
+  for (const [a, b] of [['lib/pdf.min.js', 'lib/pdf.worker.min.js'], [base + 'pdf.min.js', base + 'pdf.worker.min.js']]) {
+    try { await loadScript(a); window.pdfjsLib.GlobalWorkerOptions.workerSrc = b; return window.pdfjsLib; } catch (e) { /* try next */ }
+  }
+  throw new Error('pdf.js unavailable');
+}
+async function pdfText(file) {
+  const lib = await loadPdfJs(), doc = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise; let out = '';
+  for (let i = 1; i <= Math.min(doc.numPages, 3); i++) { const pg = await doc.getPage(i), tc = await pg.getTextContent(); out += tc.items.map(x => x.str).join(' ') + ' '; }
+  return out.replace(/\s+/g, ' ').trim();
+}
+function shrinkImage(file) {
+  return new Promise((res, rej) => {
+    const url = URL.createObjectURL(file), img = new Image();
+    img.onload = () => { const r = Math.min(1, 1600 / Math.max(img.width, img.height)), c = document.createElement('canvas'); c.width = Math.max(1, Math.round(img.width * r)); c.height = Math.max(1, Math.round(img.height * r)); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); c.toBlob(b => { URL.revokeObjectURL(url); b ? res(b) : rej(new Error('img')); }, 'image/jpeg', 0.82); };
+    img.onerror = () => { URL.revokeObjectURL(url); rej(new Error('img')); };
+    img.src = url;
+  });
+}
+function proofHead(title, back, lineId) {
+  const l = S.lines.find(x => x.id === lineId);
+  return '<div class="sheet-head"><div><h2>' + esc(title) + '</h2>' + (l ? '<div class="note" style="margin:2px 0 0">' + esc(l.name) + ' · ' + monthShort(l.month) + '</div>' : '') + '</div><button class="x" data-action="' + (back ? 'proof-back' : 'close') + '" aria-label="' + (back ? 'Back' : 'Close') + '">' + (back ? '‹' : '✕') + '</button></div>';
+}
+function openProofs(lineId) {
+  const l = S.lines.find(x => x.id === lineId); if (!l) return;
+  S.proofLine = lineId; const ps = proofsOf(lineId);
+  openSheet(proofHead('Proof of payment', false, lineId) +
+    (ps.length ? '<div class="plist">' + ps.map(p => '<div class="prow"><button class="pmain" data-action="proof-view" data-id="' + p.id + '"><span class="ic">' + KIND_ICON[p.kind] + '</span><span class="mid"><div class="t1">' + esc(p.code || p.name) + '</div><div class="t2">' + esc((p.kind === 'sms' ? 'M-Pesa message' : p.kind === 'pdf' ? 'Receipt PDF' : 'Photo') + (p.amount ? ' · ' + fmt(p.amount) : '') + (p.date ? ' · ' + p.date : '')) + '</div></span></button><button class="x" data-action="proof-del" data-id="' + p.id + '" aria-label="Remove this proof">✕</button></div>').join('') + '</div>' : '<div class="empty">No proof attached yet. Adding one is optional.</div>') +
+    '<div class="actions"><button class="btn" data-action="proof-sms">Paste M-Pesa SMS</button><label class="btn ghost">Upload receipt PDF<input type="file" id="proofPdf" accept="application/pdf,.pdf" hidden></label><label class="btn ghost">Photo or screenshot<input type="file" id="proofImg" accept="image/*" hidden></label></div>' +
+    '<p class="note" style="margin-top:12px">Pasted messages and receipt PDFs are read to fill in the code, amount, date and name. Photos and screenshots are attached only. Everything stays on this phone.</p>');
+}
+async function viewProof(id) {
+  const p = S.proofs.find(x => x.id === id); if (!p) return;
+  let body = '';
+  if (p.kind === 'sms') body = '<div class="smsbox">' + esc(p.text) + '</div>';
+  else {
+    const blob = await getBlob(id);
+    if (!blob) body = '<div class="warnbox">The file for this proof is not on this phone. It was probably not included in the backup that was restored.</div>';
+    else {
+      if (S.blobUrl) URL.revokeObjectURL(S.blobUrl);
+      S.blobUrl = URL.createObjectURL(blob);
+      body = p.kind === 'image' ? '<img class="pimg" src="' + S.blobUrl + '" alt="Proof of payment">' : '<div class="actions"><a class="btn" href="' + S.blobUrl + '" target="_blank" rel="noopener">Open PDF</a><button class="btn ghost" data-action="proof-save" data-id="' + id + '">Save a copy</button></div>';
+    }
+  }
+  const kv = (a, b) => b ? '<div class="kvr"><span>' + a + '</span><b>' + esc(b) + '</b></div>' : '';
+  openSheet(proofHead(p.code || p.name, true, p.lineId) + '<div>' + kv('M-Pesa code', p.code) + kv('Amount', p.amount > 0 ? money(p.amount) : '') + kv('Date', p.date) + kv('Paid to', p.payee) + kv('File', p.kind === 'sms' ? '' : p.name + ' · ' + kbSize(p.size || 0)) + '</div>' + body);
+}
+function openSmsSheet() {
+  openSheet(proofHead('Paste M-Pesa SMS', true, S.proofLine) + '<p class="note">Paste the M-Pesa confirmation message. The balance, fee and phone number are left out when it is saved.</p><textarea id="smsText" placeholder="ULEE7645YV Confirmed. Ksh700.00 sent to …" style="min-height:120px;font-size:14px"></textarea><div class="actions"><button class="btn" data-action="sms-read">Read message</button></div>');
+  setTimeout(() => { const a = $('#smsText'); if (a) a.focus(); }, 60);
+}
+function previewProof() {
+  const p = S.pend, l = S.lines.find(x => x.id === p.lineId); if (!l) return closeSheet();
+  const dup = codeTaken(p.code, l.id, true), found = p.code || p.amount > 0;
+  const kv = (a, b) => '<div class="kvr"><span>' + a + '</span><b class="' + (b ? '' : 'dimt') + '">' + (b ? esc(b) : 'not found') + '</b></div>';
+  let h = proofHead(p.pk === 'sms' ? 'Message read' : 'Receipt read', true, l.id) + '<div class="card" style="margin:0 0 12px">' + kv('M-Pesa code', p.code) + kv('Amount', p.amount > 0 ? money(p.amount) : '') + kv('Date', p.date) + kv('Paid to', p.payee) + '</div>';
+  if (dup) return openSheet(h + '<div class="warnbox">' + esc(dupMsg(p.code, dup)) + ' Each code can be recorded only once, so this was not added.</div><div class="actions"><button class="btn ghost" data-action="proof-back">Back</button></div>');
+  if (!found) h += '<div class="warnbox">Could not read the details from this ' + (p.pk === 'sms' ? 'message' : 'file') + '. You can still attach it as proof.</div>';
+  if (p.dir === 'received') h += '<div class="warnbox">This message is money you received, not a payment. You can still attach it as proof.</div>';
+  if (p.date && !p.date.startsWith(l.month)) h += '<p class="note">The payment date is in another month. The bill keeps its own month.</p>';
+  h += '<div class="actions">';
+  if (p.amount > 0 && p.dir !== 'received') {
+    if (l.paid > 0) h += '<button class="btn" data-action="proof-commit" data-mode="add">Add ' + esc(money(p.amount)) + ' to paid (now ' + esc(money(l.paid)) + ')</button><button class="btn ghost" data-action="proof-commit" data-mode="replace">Replace paid with ' + esc(money(p.amount)) + '</button>';
+    else h += '<button class="btn" data-action="proof-commit" data-mode="replace">Mark paid ' + esc(money(p.amount)) + ' and attach</button>';
+  }
+  h += '<button class="btn ghost" data-action="proof-commit" data-mode="attach">Attach only</button></div>';
+  openSheet(h);
+}
+async function commitProof(mode) {
+  const p = S.pend; if (!p) return; const l = S.lines.find(x => x.id === p.lineId); if (!l) return closeSheet();
+  const dup = codeTaken(p.code, l.id, true); if (dup) return toast(dupMsg(p.code, dup));
+  const rec = { id: 'p_' + uid(), lineId: l.id, kind: p.pk, name: p.name, code: p.code || '', amount: p.amount || 0, date: p.date || '', payee: p.payee || '', mime: p.mime || '', size: p.size || 0, text: p.text || '', created: Date.now() };
+  S.proofs.push(rec);
+  try { await pProof(rec, p.blob); } catch (e) { S.proofs = S.proofs.filter(x => x.id !== rec.id); return toast('Could not save the attachment. The phone storage may be full.'); }
+  if ((mode === 'add' || mode === 'replace') && p.amount > 0) {
+    l.paid = Math.round((mode === 'add' ? (l.paid || 0) + p.amount : p.amount) * 100) / 100;
+    if (p.payee) l.payee = p.payee; if (p.code) l.code = p.code; l.method = 'M-Pesa';
+    await syncLineTx(l, p.date && p.date.startsWith(l.month) ? p.date : null); await pLine([l]);
+  }
+  S.pend = null; render(); toast(mode === 'attach' ? 'Proof attached' : 'Payment recorded and proof attached'); openProofs(l.id);
+}
+async function startPdfProof(file) {
+  if (!db) return toast('Attachments need on-device storage, which is not available here.');
+  if (file.size > 10485760) return toast('That file is over 10 MB');
+  toast('Reading the receipt…');
+  let o = { code: '', amount: 0, date: '', payee: '', dir: 'sent' };
+  try { o = parseMpesaPdf(await pdfText(file)); } catch (e) { /* attach only */ }
+  S.pend = Object.assign({ pk: 'pdf', lineId: S.proofLine, name: file.name, blob: file, mime: 'application/pdf', size: file.size }, o);
+  previewProof();
+}
+async function startImageProof(file) {
+  if (!db) return toast('Attachments need on-device storage, which is not available here.');
+  let blob; try { blob = await shrinkImage(file); } catch (e) { return toast('Could not open that picture'); }
+  S.pend = { pk: 'image', lineId: S.proofLine, name: (file.name || 'photo').replace(/\.[^.]+$/, '') + '.jpg', blob, mime: 'image/jpeg', size: blob.size, code: '', amount: 0, date: '', payee: '', dir: '' };
+  commitProof('attach');
+}
+
+/* ---------- add expense (headers with bills beneath) ---------- */
+function openAddExpense() {
+  const lines = monthLines(S.month);
+  openSheet('<div class="sheet-head"><h2>Add expense · ' + monthShort(S.month) + '</h2><button class="x" data-action="close" aria-label="Close">✕</button></div>' +
+    '<p class="note">Pick the bill under its header to record what you paid. Tap + to add a new bill under a header.</p>' +
+    (lines.length ? '<div class="tbl">' + tableHtml(lines, true) + '</div>' : '<div class="empty">No bills for ' + monthLabel(S.month) + ' yet.</div>' + (S.bills.length ? '<div class="actions"><button class="btn" data-action="plan-create">Start from my standard bills (' + S.bills.length + ')</button></div>' : '')) +
+    '<div class="actions two"><button class="btn ghost" data-action="line-new">New bill</button><button class="btn ghost" data-action="hdr-new">New header</button></div>' +
+    '<div class="actions"><button class="btn ghost" data-action="oneoff">One-off spending or income (not a bill)</button></div>');
+}
+
+/* ---------- first run ---------- */
+async function checkSeed() { try { const r = await fetch('seed.json', { cache: 'no-store' }); if (!r.ok) return null; const t = await r.text(), j = JSON.parse(t); return j && j.app === 'nyamnyam-expenses' ? t : null; } catch (e) { return null; } }
+function openWelcome() {
+  openSheet('<div class="about"><img src="icons/logo-lockup.png" alt="Nyam Nyam Inc - Haraka Upesi"></div><h2 style="text-align:center;margin-bottom:6px">Welcome</h2>' +
+    '<p class="note" style="text-align:center">Plan your monthly bills and record what you pay. Your records stay on this phone and work without internet. Anyone who installs the app gets their own private copy.</p>' +
+    '<div class="row2"><label class="f">Your name<input id="wName" maxlength="30" placeholder="optional"></label><label class="f">Currency label<input id="wCur" maxlength="6" value="' + esc(S.settings.currency) + '"></label></div>' +
+    '<div class="actions"><button class="btn" data-action="welcome-new">Start fresh</button>' + (S.seed ? '<button class="btn ghost" data-action="welcome-seed">Load my existing records</button>' : '') + '<label class="btn ghost">Restore from a backup file<input type="file" id="welcomeRestore" accept=".json,application/json" hidden></label></div>');
+}
+async function finishWelcome() {
+  const n = $('#wName'), c = $('#wCur');
+  if (n) { S.settings.name = n.value.trim(); await pSetting('name'); }
+  if (c) { S.settings.currency = c.value.trim() || 'KES'; await pSetting('currency'); }
+  S.settings.onboarded = true; await pSetting('onboarded');
+}
+
 /* ---------- categories ---------- */
 function openCats() {
   const grp = type => '<div class="lbl">' + (type === 'expense' ? 'Expense categories' : 'Income categories') + '</div><div class="list">' + S.cats.filter(c => c.type === type).map(c => '<button class="tx" data-action="cat-edit" data-id="' + esc(c.id) + '"><span class="ic" style="background:' + tint(catColor(c), .2) + '">' + esc(c.icon) + '</span><span class="mid"><div class="t1">' + esc(c.name) + '</div><div class="t2">' + S.tx.filter(t => t.catId === c.id).length + ' transactions</div></span><span style="color:var(--dim)">›</span></button>').join('') + '</div>';
@@ -540,6 +745,8 @@ async function delCat() {
   if (!fallback) return toast('Keep at least one ' + c.type + ' category');
   if (!await ask('Delete "' + c.name + '"?' + (used.length ? ' Its ' + used.length + ' transactions will move to "' + fallback.name + '".' : ''), 'Delete', true)) return;
   used.forEach(t => t.catId = fallback.id); if (used.length) await pTx(used);
+  const ul = S.lines.filter(l => l.catId === c.id); ul.forEach(l => l.catId = fallback.id); if (ul.length) await pLine(ul);
+  for (const b of S.bills.filter(b => b.catId === c.id)) { b.catId = fallback.id; await pBill(b); }
   S.cats = S.cats.filter(x => x.id !== c.id); await pCatDel(c.id); delete S.budgets[c.id]; await pBudget(c.id);
   toast('Category deleted'); openCats(); render();
 }
@@ -691,8 +898,8 @@ function exportXlsx() {
   const bud = [['Category', 'Monthly budget']].concat(S.cats.filter(c => c.type === 'expense' && S.budgets[c.id] > 0).map(c => [c.name, S.budgets[c.id]]));
   const ws4 = XLSX.utils.aoa_to_sheet(bud); ws4['!cols'] = [{ wch: 26 }, { wch: 16 }]; XLSX.utils.book_append_sheet(wb, ws4, 'Budgets');
   if (S.lines.length) {
-    const bp = [['Month', 'Bill', 'Category', 'Planned', 'Paid', 'Left to pay', 'Paid via']].concat(S.lines.slice().sort((a, b) => a.month.localeCompare(b.month) || (a.order || 0) - (b.order || 0)).map(l => [monthLabel(l.month), l.name, catById(l.catId).name, l.planned || 0, l.paid || 0, Math.max((l.planned || 0) - (l.paid || 0), 0), l.method || '']));
-    const ws5 = XLSX.utils.aoa_to_sheet(bp); ws5['!cols'] = [{ wch: 16 }, { wch: 28 }, { wch: 22 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 10 }]; XLSX.utils.book_append_sheet(wb, ws5, 'Bills Planned vs Paid');
+    const bp = [['Month', 'Bill', 'Header', 'Planned', 'Paid', 'Left to pay', 'Paid via', 'Paid to', 'M-Pesa code', 'Proofs']].concat(S.lines.slice().sort((a, b) => a.month.localeCompare(b.month) || (a.order || 0) - (b.order || 0)).map(l => [monthLabel(l.month), l.name, catById(l.catId).name, l.planned || 0, l.paid || 0, Math.max((l.planned || 0) - (l.paid || 0), 0), l.method || '', l.payee || '', l.code || '', proofsOf(l.id).length]));
+    const ws5 = XLSX.utils.aoa_to_sheet(bp); ws5['!cols'] = [{ wch: 16 }, { wch: 28 }, { wch: 22 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 10 }, { wch: 18 }, { wch: 14 }, { wch: 8 }]; XLSX.utils.book_append_sheet(wb, ws5, 'Bills Planned vs Paid');
   }
   const out = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
   const ok = downloadBlob('NyamNyam_Expenses_' + todayStr() + '.xlsx', new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
@@ -701,7 +908,7 @@ function exportXlsx() {
 function exportPdf() {
   const st = stats(S.month), rows = Object.keys(st.byCat).map(id => ({ c: catById(id), v: st.byCat[id], b: S.budgets[id] || 0 })).sort((a, b) => b.v - a.v);
   const list = st.list.slice().sort((a, b) => a.date.localeCompare(b.date));
-  $('#printReport').innerHTML = '<div class="ban"><img src="icons/logo-lockup.png" alt="Nyam Nyam Inc"></div><h1>Monthly expense report · ' + monthLabel(S.month) + '</h1>' +
+  $('#printReport').innerHTML = '<div class="ban"><img src="icons/logo-lockup.png" alt="Nyam Nyam Inc"></div><h1>Monthly expense report · ' + monthLabel(S.month) + '</h1>' + (S.settings.name ? '<div>Prepared for ' + esc(S.settings.name) + '</div>' : '') +
     '<div class="kv"><div>Income: <b>' + esc(money(st.inc)) + '</b></div><div>Spent: <b>' + esc(money(st.exp)) + '</b></div><div>Balance: <b>' + esc(signMoney(st.bal)) + '</b></div></div>' +
     '<h2>Spending by category</h2><table><tr><th style="text-align:left">Category</th><th style="text-align:right">Spent</th><th style="text-align:right">Share</th><th style="text-align:right">Budget</th></tr>' + rows.map(r => '<tr><td>' + esc(r.c.name) + '</td><td style="text-align:right">' + fmt(r.v) + '</td><td style="text-align:right">' + (r.v / st.exp * 100).toFixed(0) + '%</td><td style="text-align:right">' + (r.b > 0 ? fmt(r.b) + (r.v > r.b ? ' (over)' : '') : '–') + '</td></tr>').join('') + '</table>' +
     '<h2>All transactions (' + list.length + ')</h2><table><tr><th style="text-align:left">Date</th><th style="text-align:left">Category</th><th style="text-align:left">Note</th><th style="text-align:right">Amount</th></tr>' + list.map(t => '<tr><td>' + t.date + '</td><td>' + esc(catById(t.catId).name) + '</td><td>' + esc(t.note || '') + '</td><td style="text-align:right">' + (t.type === 'income' ? '+' : '−') + fmt(t.amount) + '</td></tr>').join('') + '</table>' +
@@ -710,20 +917,24 @@ function exportPdf() {
 }
 
 /* ---------- backup / settings / about ---------- */
-function backupObj() { return { app: 'nyamnyam-expenses', version: 2, exported: new Date().toISOString(), settings: S.settings, cats: S.cats, budgets: S.budgets, bills: S.bills, lines: S.lines, tx: S.tx }; }
+function backupObj() { return { app: 'nyamnyam-expenses', version: 3, exported: new Date().toISOString(), settings: S.settings, cats: S.cats, budgets: S.budgets, bills: S.bills, lines: S.lines, proofs: S.proofs, tx: S.tx }; }
+const blobToDataUrl = b => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(r.error); r.readAsDataURL(b); });
+async function backupWithFiles() { const o = backupObj(); o.files = {}; for (const p of S.proofs) { if (p.kind === 'sms') continue; const b = await getBlob(p.id); if (b) o.files[p.id] = await blobToDataUrl(b); } return o; }
 function openBackup() {
-  openSheet('<div class="sheet-head"><h2>Backup & restore</h2><button class="x" data-action="close" aria-label="Close">✕</button></div><p class="note">Your data lives only on this phone. Save a backup now and then, especially before clearing browser data or changing phones.</p><div class="actions"><button class="btn" data-action="backup-dl">Download backup file</button><button class="btn ghost" data-action="backup-copy">Copy backup as text</button></div><div class="lbl" style="margin-top:18px">Restore</div><p class="note">Restoring replaces everything currently in the app.</p><input type="file" id="restoreFile" accept=".json,application/json"><div class="lbl" style="margin-top:12px">…or paste backup text</div><textarea id="restoreText" placeholder="Paste backup text here"></textarea><div class="actions"><button class="btn ghost" data-action="restore-text">Restore from pasted text</button></div>');
+  openSheet('<div class="sheet-head"><h2>Backup & restore</h2><button class="x" data-action="close" aria-label="Close">✕</button></div><p class="note">Your data lives only on this phone. Save a backup now and then, especially before clearing browser data or changing phones.</p><div class="actions"><button class="btn" data-action="backup-dl">Download backup file</button><button class="btn ghost" data-action="backup-dl-files">Download backup with attachments</button><button class="btn ghost" data-action="backup-copy">Copy backup as text</button></div><p class="note" style="margin-top:10px">The normal backup is small and keeps the list of proofs and pasted messages. Choose the one with attachments to also keep your receipt PDFs and photos.</p><div class="lbl" style="margin-top:18px">Restore</div><p class="note">Restoring replaces everything currently in the app.</p><input type="file" id="restoreFile" accept=".json,application/json"><div class="lbl" style="margin-top:12px">…or paste backup text</div><textarea id="restoreText" placeholder="Paste backup text here"></textarea><div class="actions"><button class="btn ghost" data-action="restore-text">Restore from pasted text</button></div>');
 }
-async function restoreFrom(text) {
+async function restoreFrom(text, skipAsk) {
   let j; try { j = JSON.parse(text); } catch (e) { return toast('That is not a valid backup'); }
   if (!j || j.app !== 'nyamnyam-expenses' || !Array.isArray(j.tx) || !Array.isArray(j.cats)) return toast('That is not a Nyam Nyam backup');
-  if (!await ask('Replace all current data with this backup (' + j.tx.length + ' transactions)?', 'Restore', true)) return;
+  if (!skipAsk && !await ask('Replace all current data with this backup (' + j.tx.length + ' transactions)?', 'Restore', true)) return;
   S.tx = j.tx; S.cats = j.cats.length ? j.cats : defaultCats(); S.budgets = j.budgets || {}; S.settings = Object.assign({ currency: 'KES' }, j.settings || {});
-  S.bills = Array.isArray(j.bills) ? j.bills : defaultBills(); S.lines = Array.isArray(j.lines) ? j.lines : []; S.settings.billsSeeded = true;
-  await pReplaceAll(); closeSheet(); render(); toast('Backup restored');
+  S.bills = Array.isArray(j.bills) ? j.bills : defaultBills(); S.lines = Array.isArray(j.lines) ? j.lines : []; S.proofs = Array.isArray(j.proofs) ? j.proofs : []; S.settings.billsSeeded = true; S.settings.onboarded = true;
+  await pReplaceAll();
+  if (j.files) for (const id of Object.keys(j.files)) { try { await putBlob(id, await (await fetch(j.files[id])).blob()); } catch (e) { /* skip */ } }
+  closeSheet(); render(); toast('Backup restored');
 }
 function openSettings() {
-  openSheet('<div class="sheet-head"><h2>Settings</h2><button class="x" data-action="close" aria-label="Close">✕</button></div><label class="f">Currency label<input id="sCur" maxlength="6" value="' + esc(S.settings.currency) + '"></label><p class="note" style="margin-top:8px">Shown before amounts, for example KES, Ksh or USD.</p><div class="actions"><button class="btn" data-action="settings-save">Save</button></div><div class="lbl" style="margin-top:22px">Danger zone</div><div class="actions"><button class="btn danger" data-action="erase">Erase all data on this phone</button></div>');
+  openSheet('<div class="sheet-head"><h2>Settings</h2><button class="x" data-action="close" aria-label="Close">✕</button></div><label class="f">Your name<input id="sName" maxlength="30" placeholder="optional" value="' + esc(S.settings.name || '') + '"></label><label class="f" style="margin-top:12px">Currency label<input id="sCur" maxlength="6" value="' + esc(S.settings.currency) + '"></label><p class="note" style="margin-top:8px">Shown before amounts, for example KES, Ksh or USD.</p><div class="actions"><button class="btn" data-action="settings-save">Save</button></div><div class="lbl" style="margin-top:22px">Danger zone</div><div class="actions"><button class="btn danger" data-action="erase">Erase all data on this phone</button></div>');
 }
 function openAbout() {
   openSheet('<div class="sheet-head"><h2>About</h2><button class="x" data-action="close" aria-label="Close">✕</button></div><div class="about"><img src="icons/logo-lockup.png" alt="Nyam Nyam Inc - Haraka Upesi"><p class="note">Nyam Nyam Expense Tracker · version ' + APP_VER + '<br>Private by design: your records stay on this phone and work without internet.<br>Storage: ' + (S.persistMode === 'idb' ? 'on-device database' : S.persistMode === 'ls' ? 'browser storage' : 'temporary (not saved)') + '</p></div>');
@@ -733,7 +944,7 @@ function openAbout() {
 document.addEventListener('click', async e => {
   const el = e.target.closest('[data-action]'); if (!el) return;
   const a = el.dataset.action;
-  if (a === 'overlay') { if (e.target === el) closeSheet(); return; }
+  if (a === 'overlay') { if (e.target === el && S.settings.onboarded) closeSheet(); return; }
   switch (a) {
     case 'tab': S.tab = el.dataset.tab; render(); window.scrollTo(0, 0); break;
     case 'open-budgets': S.tab = 'budgets'; render(); window.scrollTo(0, 0); break;
@@ -757,7 +968,23 @@ document.addEventListener('click', async e => {
     case 'month-prev': S.month = shiftMonth(S.month, -1); render(); break;
     case 'month-next': S.month = shiftMonth(S.month, 1); render(); break;
     case 'month-now': S.month = ym(todayStr()); render(); break;
-    case 'add': openTxSheet(null); break;
+    case 'add': openAddExpense(); break;
+    case 'oneoff': openTxSheet(null); break;
+    case 'hdr-toggle': S.collapsed[el.dataset.id] = !S.collapsed[el.dataset.id]; render(); break;
+    case 'line-new-in': openLineSheet(null, el.dataset.cat); break;
+    case 'hdr-new': S.catBack = id => { if (id) openLineSheet(null, id); else closeSheet(); }; openCatForm(null, true); break;
+    case 'line-proofs': saveLine(true); break;
+    case 'proof-open': openProofs(el.dataset.id); break;
+    case 'proof-back': if (S.proofLine) openProofs(S.proofLine); else closeSheet(); break;
+    case 'proof-view': viewProof(el.dataset.id); break;
+    case 'proof-sms': openSmsSheet(); break;
+    case 'sms-read': { const t = $('#smsText').value.trim(); if (!t) return toast('Paste the message first'); const o = parseMpesaSms(t); S.pend = Object.assign({ pk: 'sms', lineId: S.proofLine, name: 'M-Pesa message', text: maskSms(t), size: t.length }, o); previewProof(); break; }
+    case 'proof-commit': commitProof(el.dataset.mode); break;
+    case 'proof-del': { const p = S.proofs.find(x => x.id === el.dataset.id); if (p && await ask('Remove this proof' + (p.code ? ' (' + p.code + ')' : '') + '? The payment amount stays as it is.', 'Remove', true)) { S.proofs = S.proofs.filter(x => x.id !== p.id); await pProofDel(p.id); render(); openProofs(p.lineId); toast('Proof removed'); } break; }
+    case 'proof-save': { const b = await getBlob(el.dataset.id), p = S.proofs.find(x => x.id === el.dataset.id); if (b && p) downloadBlob(p.name, b); break; }
+    case 'backup-dl-files': { toast('Preparing backup…'); const o = await backupWithFiles(); const ok = downloadBlob('NyamNyam_Backup_with_attachments_' + todayStr() + '.json', new Blob([JSON.stringify(o)], { type: 'application/json' })); toast(ok ? 'Backup file created' : 'Download blocked here.'); break; }
+    case 'welcome-new': await finishWelcome(); closeSheet(); render(); break;
+    case 'welcome-seed': if (S.seed) { await finishWelcome(); await restoreFrom(S.seed, true); } break;
     case 'edit-tx': openTxSheet(el.dataset.id); break;
     case 'close': closeSheet(); break;
     case 'type': readDraft(); S.draft.type = el.dataset.type; renderTxSheet(false); break;
@@ -786,8 +1013,8 @@ document.addEventListener('click', async e => {
     case 'backup-copy': { try { await navigator.clipboard.writeText(JSON.stringify(backupObj())); toast('Backup copied. Paste it somewhere safe.'); } catch (err) { toast('Copy was blocked here'); } break; }
     case 'restore-text': restoreFrom($('#restoreText').value); break;
     case 'settings': openSettings(); break;
-    case 'settings-save': { const v = $('#sCur').value.trim() || 'KES'; S.settings.currency = v; await pSetting('currency'); closeSheet(); render(); toast('Saved'); break; }
-    case 'erase': if (await ask('Erase every transaction, budget and custom category on this phone? This cannot be undone.', 'Erase everything', true)) { S.tx = []; S.cats = defaultCats(); S.budgets = {}; S.bills = defaultBills(); S.lines = []; S.settings.billsSeeded = true; await pReplaceAll(); closeSheet(); render(); toast('All data erased'); } break;
+    case 'settings-save': { const v = $('#sCur').value.trim() || 'KES'; S.settings.currency = v; S.settings.name = $('#sName').value.trim(); await pSetting('currency'); await pSetting('name'); closeSheet(); render(); toast('Saved'); break; }
+    case 'erase': if (await ask('Erase every transaction, budget and custom category on this phone? This cannot be undone.', 'Erase everything', true)) { S.tx = []; S.cats = defaultCats(); S.budgets = {}; S.bills = defaultBills(); S.lines = []; S.proofs = []; S.settings.billsSeeded = true; await pReplaceAll(); closeSheet(); render(); toast('All data erased'); } break;
     case 'about': openAbout(); break;
   }
 });
@@ -795,6 +1022,9 @@ document.addEventListener('change', async e => {
   const t = e.target;
   if (t.id === 'impFile' && t.files[0]) impLoad(t.files[0]);
   else if (t.id === 'restoreFile' && t.files[0]) restoreFrom(await t.files[0].text());
+  else if (t.id === 'welcomeRestore' && t.files[0]) { await finishWelcome(); restoreFrom(await t.files[0].text(), true); }
+  else if (t.id === 'proofPdf' && t.files[0]) { const f = t.files[0]; t.value = ''; startPdfProof(f); }
+  else if (t.id === 'proofImg' && t.files[0]) { const f = t.files[0]; t.value = ''; startImageProof(f); }
   else if (t.id === 'impSheet') { IMP.sheet = t.value; impSheet(); }
   else if (t.id === 'impHdr') { IMP.hdr = Math.max(0, (parseInt(t.value, 10) || 1) - 1); impRemap(); impRender(); }
   else if (t.dataset && t.dataset.imp) { IMP.map[t.dataset.imp] = t.value === '' ? '' : +t.value; impPreview(); }
@@ -809,13 +1039,15 @@ document.addEventListener('change', async e => {
   }
 });
 document.addEventListener('input', e => { if (e.target.id === 'q') { S.q = e.target.value; $('#histList').innerHTML = historyList(); } });
-document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (!$('#dlg').classList.contains('hidden')) return; closeSheet(); } if (e.key === 'Enter' && e.target.id === 'fAmount') { e.preventDefault(); saveTx(false); } });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (!$('#dlg').classList.contains('hidden') || !S.settings.onboarded) return; closeSheet(); } if (e.key === 'Enter' && e.target.id === 'fAmount') { e.preventDefault(); saveTx(false); } });
 
 /* ---------- boot ---------- */
 (async function boot() {
   S.month = ym(todayStr());
   await loadAll();
+  if (!S.settings.onboarded && (S.tx.length || S.lines.length)) { S.settings.onboarded = true; await pSetting('onboarded'); }
   render();
+  if (!S.settings.onboarded) { S.seed = await checkSeed(); setTimeout(openWelcome, 1400); }
   const sp = $('#splash');
   const hide = () => { sp.classList.add('out'); setTimeout(() => sp.remove(), 600); };
   sp.addEventListener('click', hide); setTimeout(hide, 1300);

@@ -1,8 +1,8 @@
 /* Nyam Nyam Expense Tracker - offline cache. Bump CACHE when files change. */
-const CACHE = 'nyamnyam-exp-v2';
+const CACHE = 'nyamnyam-exp-v3';
 const FILES = [
   './', 'index.html', 'style.css', 'app.js', 'manifest.json',
-  'lib/xlsx.full.min.js',
+  'lib/xlsx.full.min.js', 'lib/pdf.min.js', 'lib/pdf.worker.min.js',
   'icons/logo-lockup.png', 'icons/quill.png', 'icons/favicon.png',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png'
 ];
